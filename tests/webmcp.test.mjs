@@ -17,9 +17,10 @@ async function environment({supported=true,page=true,registrationFails=false}={}
   group_date_votes:[],group_event_attendance:[],votes:[],
   organization_tasks:[{id:'task1',label:'Hotel klären',completed:false}]
  };
- const state={session:'u1',ready:true,failTable:null,failWrite:false,uiFail:false,busy:false,writes:[],rendered:0,prepared:null};
+ const state={session:'u1',ready:true,failTable:null,failWrite:false,uiFail:false,busy:false,writes:[],databaseCalls:[],rendered:0,prepared:null};
  const client={auth:{getSession:async()=>({data:{session:state.session?{user:{id:state.session}}:null},error:null})},
   from(table) {
+   state.databaseCalls.push({table});
    let filter=[],operation='read',value,conflict,fields='*',one=false;
    const query={
     select(s='*'){fields=s;return this;},order(){return this;},eq(k,v){filter.push([k,v]);return this;},
@@ -40,6 +41,7 @@ async function environment({supported=true,page=true,registrationFails=false}={}
    };return query;
   },
   async rpc(name,input){
+   state.databaseCalls.push({rpc:name});
    if(state.failWrite)return {data:null,error:{message:'private error'}};
    db.organization_tasks.find(t=>t.id===input.p_id).completed=input.p_completed;
    state.writes.push({rpc:name,input});return {data:null,error:null};
@@ -90,17 +92,33 @@ check((await e.call(read,{user_id:'u2'})).error.code==='INVALID_INPUT','unknown 
 e.state.session=null;check((await e.call(read)).error.code==='LOGIN_REQUIRED','signed out denied');
 e.state.session='u2';check((await e.call(read)).error.code==='LOGIN_REQUIRED','session change denied');
 e.state.session='u1';const member=e.db.group_members.shift();check((await e.call(read)).error.code==='LOGIN_REQUIRED','nonmember denied');e.db.group_members.unshift(member);
+if(!hub)e.db.votes.push({user_id:'u1',activity_id:'festung',choice:'maybe'},{user_id:'u2',activity_id:'festung',choice:'yes'});
 const result=await e.call(read);check(result.ok&&e.state.rendered>0,'fresh read updates view');
 check(!JSON.stringify(result).includes('never-output'),'no private fields exposed');
+if(!hub){
+ check(result.voting_closed===true,'activity read reports completed voting');
+ check(result.activities[0].my_vote==='maybe'&&result.activities[0].counts.yes===1&&result.activities[0].votes.length===2,'existing own vote, totals and named results remain readable');
+}
 const vote=hub?'geiladachtzger_vote_date':'kufstein_vote_activity';
 const args=hub?{option_id:'date1',choice:'yes'}:{activity_id:'festung',choice:'yes'};
 check((await e.call(vote,{...args,choice:'bogus'})).error.code==='INVALID_INPUT','choice validated');
 check((await e.call(vote,{...args,member_key:'m2'})).error.code==='INVALID_INPUT','cannot vote as another member');
-e.state.failWrite=true;const failed=await e.call(vote,args);check(!failed.ok&&!JSON.stringify(failed).includes('secret'),'write failure not reported as saved');e.state.failWrite=false;
-const saved=await e.call(vote,args);check(saved.ok&&saved.status==='saved'&&saved.ui_updated,'confirmed write and UI');
-check((hub?e.state.writes.at(-1).value.member_key:e.state.writes.at(-1).value.user_id)===(hub?'m1':'u1'),'write uses current account');
-await e.call(vote,{...args,choice:'no'});check(e.db[hub?'group_date_votes':'votes'].length===1,'repeat vote updates existing row');
-e.state.uiFail=true;const partial=await e.call(vote,args);check(partial.ok&&partial.status==='saved'&&!partial.ui_updated,'saved state distinguished from UI failure');e.state.uiFail=false;
+if(hub){
+ e.state.failWrite=true;const failed=await e.call(vote,args);check(!failed.ok&&!JSON.stringify(failed).includes('secret'),'write failure not reported as saved');e.state.failWrite=false;
+ const saved=await e.call(vote,args);check(saved.ok&&saved.status==='saved'&&saved.ui_updated,'confirmed write and UI');
+ check((hub?e.state.writes.at(-1).value.member_key:e.state.writes.at(-1).value.user_id)===(hub?'m1':'u1'),'write uses current account');
+ await e.call(vote,{...args,choice:'no'});check(e.db[hub?'group_date_votes':'votes'].length===1,'repeat vote updates existing row');
+ e.state.uiFail=true;const partial=await e.call(vote,args);check(partial.ok&&partial.status==='saved'&&!partial.ui_updated,'saved state distinguished from UI failure');e.state.uiFail=false;
+}else{
+ const stored=JSON.stringify(e.db.votes),calls=e.state.databaseCalls.length,writes=e.state.writes.length;
+ for(const choice of ['yes','maybe','no']){
+  const closed=await e.call(vote,{...args,choice});
+  check(!closed.ok&&closed.error.code==='VOTING_CLOSED'&&closed.error.message==='Die Abstimmung ist abgeschlossen. Die Ergebnisse bleiben verfügbar.','completed voting rejects '+choice);
+ }
+ check((await e.call(vote,{...args,activity_id:'missing'})).error.code==='VOTING_CLOSED','completed voting rejects unknown activities without a lookup');
+ check(e.state.databaseCalls.length===calls&&e.state.writes.length===writes,'completed voting makes no database calls or writes');
+ check(JSON.stringify(e.db.votes)===stored,'completed voting preserves every existing vote');
+}
 const attendance=await e.call(prefix+'_set_my_attendance',hub?{event_id:'trip',status:'no'}:{status:'no'});
 check(attendance.ok&&attendance.attendance==='no','own attendance persisted');
 check(e.db.trip_attendance.find(p=>p.user_id==='u2').status==='yes','other attendance unchanged');

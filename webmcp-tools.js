@@ -10,7 +10,6 @@ async function write(action) {
  finally {writeBusy=false;}
 }
 function mainUrl(hash='') {return new URL('index.html'+hash,location.href).href;}
-function assertActivity(id) {if(!events.some(e=>e.id===id))fail('NOT_FOUND','Aktivität nicht gefunden.');}
 async function loadVotes(current) {
  const [votes,people]=await Promise.all([
   rows(sb.from('votes').select('user_id,activity_id,choice')),
@@ -57,16 +56,12 @@ async function loadTasks() {
  renderTasks();return taskRows.map(t=>({id:t.id,label:t.label,completed:t.completed,completed_by:t.completed_by_name,updated_at:t.updated_at}));
 }
 const tools=[
- {name:'kufstein_get_activities',title:'Aktivitäten und Abstimmungen lesen',description:'Liest aktuelle Aktivitäten, Preise laut Reiseplanung, eigene Stimmen und namentliche Gruppenabstimmungen. Keine neuen externen Preisabfragen.',inputSchema:schema(),
-  async run(){const current=await member();return {activities:await loadVotes(current)};}},
+ {name:'kufstein_get_activities',title:'Aktivitäten und Abstimmungen lesen',description:'Liest aktuelle Aktivitäten, Preise laut Reiseplanung, eigene Stimmen und namentliche Ergebnisse der abgeschlossenen Gruppenabstimmung. Keine neuen externen Preisabfragen.',inputSchema:schema(),
+  async run(){const current=await member();return {voting_closed:true,activities:await loadVotes(current)};}},
  {name:'kufstein_get_participants',title:'Reiseteilnahme lesen',description:'Liest die Reisegruppe und Teilnahmestatus. source=default ist eine Voreinstellung, keine persönliche Zusage. source=recorded bedeutet gespeicherter Stand.',inputSchema:schema(),
   async run(){const current=await member();return {participants:await loadParticipants(current)};}},
- {name:'kufstein_vote_activity',title:'Eigene Aktivitätsstimme speichern',description:'Speichert die eigene Stimme des angemeldeten Mitglieds für eine Kufstein-Aktivität. yes, maybe oder no. Überschreibt eine vorhandene eigene Stimme.',write:true,inputSchema:schema({activity_id:idSchema,choice:choiceSchema},['activity_id','choice']),
-  run({activity_id,choice}) {assertActivity(activity_id);return write(async current=>{
-   const saved=await rows(sb.from('votes').upsert({user_id:current.id,activity_id,choice,updated_at:new Date().toISOString()},{onConflict:'user_id,activity_id'}).select('choice').single());
-   if(saved?.choice!==choice)fail('SAVE_NOT_CONFIRMED','Speicherung nicht bestätigt. Bitte den aktuellen Stand prüfen.');
-   return savedResult({activity_id,choice},()=>loadVotes(current));
-  });}},
+ {name:'kufstein_vote_activity',title:'Aktivitätsabstimmung abgeschlossen',description:'Die Kufstein-Abstimmung ist abgeschlossen. Dieses kompatibel registrierte Werkzeug lehnt Stimmen mit VOTING_CLOSED ab und greift nicht auf die Datenbank zu. Ergebnisse bleiben über kufstein_get_activities verfügbar.',write:true,inputSchema:schema({activity_id:idSchema,choice:choiceSchema},['activity_id','choice']),
+  run() {fail('VOTING_CLOSED','Die Abstimmung ist abgeschlossen. Die Ergebnisse bleiben verfügbar.');}},
  {name:'kufstein_set_my_attendance',title:'Eigene Reiseteilnahme speichern',description:'Speichert ausschließlich die eigene Teilnahme an Kufstein 2026: yes = dabei, maybe = unsicher, no = nicht dabei.',write:true,inputSchema:schema({status:choiceSchema},['status']),
   run({status}) {return write(async current=>{
    const saved=await rows(sb.from('trip_attendance').update({status}).eq('user_id',current.id).select('status').single());
