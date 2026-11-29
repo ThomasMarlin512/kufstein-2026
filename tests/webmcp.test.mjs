@@ -15,6 +15,7 @@ async function environment({supported=true,page=true,registrationFails=false}={}
   group_events:[{id:'trip',title:'Testreise',status:'planning',default_participation:'maybe',created_by_key:'m1'}],
   group_event_dates:[{id:'date1',event_id:'trip',start_date:'2026-12-01',end_date:'2026-12-02'}],
   group_date_votes:[],group_event_attendance:[],votes:[],
+  trip_activity_removals:[{site_id:'kufstein-2026',activity_id:'stadtpark'},{site_id:'other-trip',activity_id:'festung'}],
   organization_tasks:[{id:'task1',label:'Hotel klären',completed:false}]
  };
  const state={session:'u1',ready:true,failTable:null,failWrite:false,uiFail:false,busy:false,writes:[],databaseCalls:[],rendered:0,prepared:null};
@@ -58,7 +59,7 @@ async function environment({supported=true,page=true,registrationFails=false}={}
   document:{modelContext:supported?modelContext:undefined,getElementById:id=>page&&['programm','task-list','hotel','anreise','restaurantstatus'].includes(id)?{querySelectorAll:()=>[{textContent:'Bestehender Reiseplan'}]}:null},
   addEventListener:(name,callback)=>(listeners[name]||=[]).push(callback),
   location:{href:'https://example.test/kufstein-2026/index.html'},sb:client,authUser:{id:'u1'},groupJoined:true,
-  events:[{id:'festung',title:'Festung',time:'Sa 13:00',cost:'6,50 €'}],members:{},namedVotes:{},liveCounts:{},state:{},
+  events:[{id:'festung',title:'Festung',time:'Sa 13:00',cost:'6,50 €'},{id:'stadtpark',title:'Stadtpark'},{id:'pure',title:'PURE Lounge'}],removedActivityIds:new Set(['pure']),members:{},namedVotes:{},liveCounts:{},state:{},
   render,save(){},renderTasks:render,taskBusy:false,taskRows:[],attendanceBusy:false,
   renderParticipantList:page?render:undefined,tripRoster:[]
  });
@@ -92,12 +93,20 @@ check((await e.call(read,{user_id:'u2'})).error.code==='INVALID_INPUT','unknown 
 e.state.session=null;check((await e.call(read)).error.code==='LOGIN_REQUIRED','signed out denied');
 e.state.session='u2';check((await e.call(read)).error.code==='LOGIN_REQUIRED','session change denied');
 e.state.session='u1';const member=e.db.group_members.shift();check((await e.call(read)).error.code==='LOGIN_REQUIRED','nonmember denied');e.db.group_members.unshift(member);
-if(!hub)e.db.votes.push({user_id:'u1',activity_id:'festung',choice:'maybe'},{user_id:'u2',activity_id:'festung',choice:'yes'});
+if(!hub)e.db.votes.push({user_id:'u1',activity_id:'festung',choice:'maybe'},{user_id:'u2',activity_id:'festung',choice:'yes'},{user_id:'u1',activity_id:'stadtpark',choice:'yes'},{user_id:'u2',activity_id:'pure',choice:'maybe'});
+const votesBeforeRead=JSON.stringify(e.db.votes);
 const result=await e.call(read);check(result.ok&&e.state.rendered>0,'fresh read updates view');
 check(!JSON.stringify(result).includes('never-output'),'no private fields exposed');
 if(!hub){
  check(result.voting_closed===true,'activity read reports completed voting');
  check(result.activities[0].my_vote==='maybe'&&result.activities[0].counts.yes===1&&result.activities[0].votes.length===2,'existing own vote, totals and named results remain readable');
+ check(result.activities.length===1&&result.activities[0].id==='festung','removed activities are excluded without applying another site removal');
+ check(e.context.removedActivityIds.has('stadtpark')&&e.context.removedActivityIds.has('pure')&&!e.context.removedActivityIds.has('festung'),'fresh removals merge into the existing page set');
+ e.context.events.push({id:'stollen',title:'Stollen 1930'});
+ e.db.trip_activity_removals.push({site_id:'kufstein-2026',activity_id:'stollen'});
+ const refreshed=await e.call(read);
+ check(refreshed.ok&&refreshed.voting_closed===true&&refreshed.activities.length===1&&refreshed.activities[0].id==='festung','every result read refreshes removals and retains active results and completed status');
+ check(JSON.stringify(e.db.votes)===votesBeforeRead&&e.state.writes.length===0,'reading removals preserves votes for active and archived activities');
 }
 const vote=hub?'geiladachtzger_vote_date':'kufstein_vote_activity';
 const args=hub?{option_id:'date1',choice:'yes'}:{activity_id:'festung',choice:'yes'};

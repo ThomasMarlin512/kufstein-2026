@@ -11,10 +11,12 @@ async function write(action) {
 }
 function mainUrl(hash='') {return new URL('index.html'+hash,location.href).href;}
 async function loadVotes(current) {
- const [votes,people]=await Promise.all([
+ const [votes,people,removed]=await Promise.all([
   rows(sb.from('votes').select('user_id,activity_id,choice')),
-  rows(sb.from('group_members').select('user_id,display_name'))
+  rows(sb.from('group_members').select('user_id,display_name')),
+  rows(sb.from('trip_activity_removals').select('activity_id').eq('site_id','kufstein-2026'))
  ]);
+ for(const row of removed)removedActivityIds.add(row.activity_id);
  members=Object.fromEntries(people.map(p=>[p.user_id,p.display_name]));namedVotes={};liveCounts={};
  for(const event of events)delete state[event.id];
  for(const vote of votes) {
@@ -25,7 +27,7 @@ async function loadVotes(current) {
  }
  render();
  try {save();}catch {/* Live data remains valid when local storage is unavailable. */}
- return events.map(e=>({id:e.id,title:e.title,time:e.time,cost:e.cost,description:e.desc,url:e.url,
+ return events.filter(e=>!removedActivityIds.has(e.id)).map(e=>({id:e.id,title:e.title,time:e.time,cost:e.cost,description:e.desc,url:e.url,
   my_vote:state[e.id]||null,counts:liveCounts[e.id]||{yes:0,maybe:0,no:0},votes:namedVotes[e.id]||[]}));
 }
 async function loadParticipants(current) {
